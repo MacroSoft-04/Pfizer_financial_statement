@@ -2,3 +2,35 @@
 | ------------------------------------- | ---------------------------------------- | ----------------------------------------------------- |
 | **SEC EDGAR XBRL API**                | Official 10-K/10-Q numbers, free, no key | Revenue, COGS, net income, EPS, dividends (10+ years) |
 | **yfinance** (`pip install yfinance`) | Yahoo data, unofficial                   | Share price history (needed for P/E and yield)        |
+
+Unit: USD
+Total observations: 177
+
+Observations in CostOfGoodsAndServicesSold for [2014, 2015]:
+  fy fp      filed      start        end  days        val form
+2014 Q1 2014-05-08 2014-01-01 2014-03-30    88 2045000000 10-Q
+
+---sold---
+Start and end years are the same
+FY range: 2007 ~ 2025
+Number of years: 17
+Missing years: [2014, 2015]
+
+CostOfGoodsAndServicesSold: 
+FY range: 2007 ~ 2025
+Number of years: 17
+Missing years: [2014, 2015]
+
+CostOfGoodsSold: 
+FY range: 2012 ~ 2017
+Number of years: 6
+Missing years: []
+
+CostOfGoodsAndServicesSold CostOfGoodsSold Difference
+Year                                                      
+2012                     9,821M          9,821M         0M
+2013                     9,586M          9,586M         0M
+2016                    12,322M         12,329M        -7M
+2017                    11,228M         11,240M       -12M
+
+sold = build_annual_with_fallback('CostOfGoodsAndServicesSold', 'CostOfGoodsSold', [2014, 2015])
