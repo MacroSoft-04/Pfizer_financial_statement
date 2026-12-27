@@ -5,14 +5,51 @@ import os
 import requests, pandas as pd
 from dotenv import load_dotenv
 import numpy as np
+from IPython.display import display
 
 # %%
-# 2. Load SEC Company Facts data
+# 2. Search SEC Company code
 load_dotenv()
 HEADERS = {"User-Agent": os.environ["GM"]}
-TARGET = "CIK0000078003"
 
-url = f"https://data.sec.gov/api/xbrl/companyfacts/{TARGET}.json"
+
+def get_cik_by_name(
+    company_name: str,
+    tickers_url: str = "https://www.sec.gov/files/company_tickers.json",
+) -> str:
+    response = requests.get(tickers_url, headers=HEADERS)
+    response.raise_for_status()
+    data = response.json()
+
+    query = company_name.strip().lower()
+    for entry in data.values():
+        title = entry["title"].lower()
+        ticker = entry["ticker"].lower()
+        if query == title or query == ticker or query in title:
+            return f"CIK{int(entry['cik_str']):010d}"
+
+    raise ValueError(f"No CIK found for {company_name!r}")
+
+
+def fetch_company_facts(company_name: str) -> dict:
+    cik = get_cik_by_name(company_name)
+    url = f"https://data.sec.gov/api/xbrl/companyfacts/{cik}.json"
+    response = requests.get(url, headers=HEADERS)
+    response.raise_for_status()
+    return response.json()
+
+
+COMPANIES = ["pfizer", "nvidia"]
+facts_by_company = {name: fetch_company_facts(name) for name in COMPANIES}
+
+company_codes = {
+    v["entityName"]: f"CIK{v['cik']:010d}" for v in facts_by_company.values()
+}
+
+print(company_codes)
+# %%
+# 3. Load SEC Company Facts data
+url = f"https://data.sec.gov/api/xbrl/companyfacts/{company_codes['PFIZER INC']}.json"
 response = requests.get(url, headers=HEADERS)
 response.raise_for_status()
 
@@ -24,11 +61,12 @@ TAG = {
     "pretax": "IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest",
     "other": "OtherNonoperatingIncomeExpense",
     "sold": "CostOfGoodsAndServicesSold",
+    "sold_alt": "CostOfGoodsSold",
 }
 
 
 # %%
-# 3. Define XBRL tags
+# 4. Define XBRL tags
 def report_dataset_metadata():
     print(f"facts.keys() : {list(facts.keys())}")
 
@@ -47,20 +85,19 @@ report_dataset_metadata()
 
 
 # %%
-# 4. Find relevant XBRL tags
-def find_matching_tags():
+# 5. Find relevant XBRL tags
+def find_matching_tags(keyword):
     us_gaap = facts["facts"]["us-gaap"]
-
-    for tag in us_gaap:
-        if "Revenue" in tag or "Sales" in tag:
-            print(tag)
+    matches = [tag for tag in us_gaap if keyword.lower() in tag.lower()]
+    return matches
 
 
-find_matching_tags()
+find_matching_tags("revenue")
 
 
 # %%
-# 5. Inspect observations for selected years
+# 6. Inspect observations for selected years
+# the value for the CostOfGoodsAndServiceSold is missing some years
 def report_tag_observations(tag: str, years):
     concepts = facts["facts"]["us-gaap"][tag]
 
@@ -87,7 +124,7 @@ report_tag_observations(TAG["sold"], [2014, 2015])
 
 
 # %%
-# 6. Retrieve annual observations
+# 7. Retrieve annual observations
 def get_annual_observations(tag, unit="USD") -> pd.DataFrame:
     concepts = facts["facts"]["us-gaap"][tag]
 
@@ -121,13 +158,13 @@ def summarize_missing_years(s) -> list:
 
 
 # %%
-# 7. Report tag coverage
+# 8. Report tag coverage
 def report_tag_coverage(tag: dict):
     concepts = facts["facts"]["us-gaap"]
 
     for label, concept_tag in tag.items():
         print(f"\n---{label}---")
-        print(list(tag.values()))
+        print(concept_tag)
         if concept_tag not in concepts:
             print("Concept not found")
             continue
@@ -147,90 +184,273 @@ def report_tag_coverage(tag: dict):
         print(f"Missing years: {summarize_missing_years(s)}")
 
 
-report_tag_coverage({"pretax": TAG["pretax"]})
-
-# %%
-# 8. Report coverage of alternative tags
-cost_alternative = ["costofgoods", "costofrevenue", "costofsales", "costofservices"]
-
-
-def report_alternative_tag_coverage(tag):
-    concepts = facts["facts"]["us-gaap"]
-    cost_tags = [
-        tag for tag in concepts if any(word in tag.lower() for word in cost_alternative)
-    ]
-
-    for tag in cost_tags:
-        try:
-            s = get_annual_observations(tag)
-            print(f"\n{tag}: ")
-            print(f"FY range: {s.index.year.min()} ~ {s.index.year.max()}")
-            print(f"Number of years: {len(s)}")
-            print(f"Missing years: {summarize_missing_years(s)}")
-        except Exception as e:
-            print(f"{tag}: {e}")
-
-
-report_alternative_tag_coverage(TAG["sold"])
+REVENUE_CANDIDATES = {
+    "revenues": "Revenues",
+    "contract": "RevenueFromContractWithCustomerExcludingAssessedTax",
+    "collab": "RevenueFromCollaborativeArrangementExcludingRevenueFromContractWithCustomer",
+    "sales_net": "SalesRevenueNet",
+    "goods_net": "SalesRevenueGoodsNet",
+}
+report_tag_coverage(REVENUE_CANDIDATES)
 
 
 # %%
 # 9. Compare alternative XBRL tags
-def report_tag_comparision(compare: str, target: str):
-    compare_tag = get_annual_observations(compare)["val"]
-    target_tag = get_annual_observations(target)["val"]
+def report_series_comparison(
+    series: dict[str, pd.Series], pairs: list[tuple[str, str]]
+):
+    for key_compare, key_target in pairs:
+        comparison = pd.concat(
+            [
+                series[key_compare].rename(key_compare),
+                series[key_target].rename(key_target),
+            ],
+            axis=1,
+            join="inner",
+        )
+        print(f"\n--- {key_compare} vs {key_target} ---")
+        if comparison.empty:
+            print("No overlapping years")
+            continue
 
-    comparison = pd.concat(
-        [compare_tag.rename(compare), target_tag.rename(target)], axis=1, join="inner"
+        comparison["Difference"] = comparison[key_compare] - comparison[key_target]
+        comparison["Diff %"] = comparison["Difference"] / comparison[key_target] * 100
+        comparison.index = comparison.index.year
+        comparison.index.name = "Year"
+
+        money_cols = [key_compare, key_target, "Difference"]
+        out = comparison[money_cols].div(1_000_000).map(lambda x: f"{x:,.0f}M")
+        out["Diff %"] = comparison["Diff %"].map(lambda x: f"{x:+.2f}%")
+        print(out.to_string())
+
+
+REVENUE_CANDIDATES["royalty"] = "RoyaltyIncomeNonoperating"
+revenue_series = {
+    key: get_annual_observations(tag)["val"] for key, tag in REVENUE_CANDIDATES.items()
+}
+revenue_series["royalty"] = get_annual_observations(REVENUE_CANDIDATES["royalty"])[
+    "val"
+]
+# NaN wherever either tag lacks a year; drop so those rows don't reach the inner join.
+revenue_series["contract + collab"] = (
+    revenue_series["contract"] + revenue_series["collab"]
+).dropna()
+revenue_series["contract + collab + royalty"] = (
+    revenue_series["contract"] + revenue_series["collab"] + revenue_series["royalty"]
+).dropna()
+
+report_series_comparison(revenue_series, [("revenues", "contract + collab + royalty")])
+
+report_series_comparison(
+    revenue_series,
+    [
+        ("revenues", "contract"),
+        ("goods_net", "sales_net"),
+        ("contract", "goods_net"),
+        ("revenues", "contract + collab"),
+    ],
+)
+
+report_tag_coverage({"royalty": REVENUE_CANDIDATES["royalty"]})
+print(find_matching_tags("royalt"))
+
+
+# %%
+# 11. Trace every filed version of a period across tags
+def get_period_values(
+    tags: dict[str, str], keys: list[str], end_dates: list[str]
+) -> pd.DataFrame:
+    us_gaap = facts["facts"]["us-gaap"]
+    found = [(k, tags[k]) for k in keys if tags[k] in us_gaap]
+    if not found:
+        raise ValueError(f"None of {keys} found in us-gaap")
+
+    df = pd.concat(
+        pd.DataFrame(us_gaap[tag]["units"]["USD"]).assign(key=k) for k, tag in found
+    )
+    df = df[df["form"].eq("10-K") & df["end"].isin(end_dates)].copy()
+    df["days"] = (pd.to_datetime(df["end"]) - pd.to_datetime(df["start"])).dt.days
+    df = df[df["days"].between(350, 380)]
+    return df.sort_values(["end", "filed"])[
+        ["end", "key", "val", "fy", "filed", "accn"]
+    ].reset_index(drop=True)
+
+
+def format_millions(s: pd.Series, signed: bool = False) -> pd.Series:
+    fmt = "{:+,.0f}M" if signed else "{:,.0f}M"
+    return s.div(1_000_000).map(lambda x: "" if pd.isna(x) else fmt.format(x))
+
+
+def report_restatements(df: pd.DataFrame, label: str) -> pd.DataFrame:
+    df = df.sort_values(["key", "end", "filed"]).copy()
+    grouped = df.groupby(["key", "end"])
+    df["prev_val"] = grouped["val"].shift()
+    df["change"] = df["val"] - df["prev_val"]
+    df["pct"] = df["change"] / df["prev_val"].abs() * 100
+
+    # A key whose first filing for a period is later than that period's first filing
+    # was added afterward, e.g. a new line item introduced in a recast.
+    key_first = grouped["filed"].transform("min")
+    period_first = df.groupby("end")["filed"].transform("min")
+    df["new_key"] = df["filed"].eq(key_first) & key_first.gt(period_first)
+
+    flagged = df[df["change"].fillna(0).ne(0) | df["new_key"]]
+    if flagged.empty:
+        print("No restatements found")
+        return flagged
+
+    period_shown = df.assign(
+        val=format_millions(df["val"]),
     )
 
-    comparison["Difference"] = comparison[compare] - comparison[target]
+    print(f"\n---{label} get_period_values---")
+    print(period_shown[["end", "key", "val", "fy", "filed", "accn"]])
 
-    comparison = comparison[comparison.index.year.isin(range(2012, 2018))]
-    comparison.index = comparison.index.year
-    comparison.index.name = "Year"
+    flagged_shown = flagged.assign(
+        prev_val=format_millions(flagged["prev_val"]),
+        val=format_millions(flagged["val"]),
+        change=format_millions(flagged["change"], signed=True),
+        pct=flagged["pct"].map(lambda x: "" if pd.isna(x) else f"{x:+.2f}%"),
+        new_key=flagged["new_key"].map({True: "new", False: ""}),
+    )
 
-    comparison = comparison.div(1_000_000).round(0)
-    comparison = comparison.map(lambda x: f"{x:,.0f}M")
+    print(f"\n---{label} report_restatements---")
+    print(
+        flagged_shown[
+            [
+                "end",
+                "key",
+                "prev_val",
+                "val",
+                "change",
+                "pct",
+                "new_key",
+                "filed",
+                "accn",
+            ]
+        ].to_string(index=False)
+    )
+    return flagged
 
-    print(comparison.to_string())
+
+def find_reclassifications(
+    a: pd.DataFrame,
+    b: pd.DataFrame,
+    name_a: str,
+    name_b: str,
+    tolerance: float = 2_000_000,
+) -> pd.DataFrame:
+    # A reclassification moves an amount between lines within one filing, so both changes
+    # share a period and accession number and roughly cancel out (allowing for rounding).
+    pairs = a.merge(b, on=["end", "accn"], suffixes=("_a", "_b"))
+    pairs["net"] = pairs["change_a"] + pairs["change_b"]
+    matched = pairs[pairs["net"].abs() <= tolerance]
+
+    if matched.empty:
+        print("No offsetting restatements found")
+        return matched
+
+    shown = matched.assign(
+        change_a=format_millions(matched["change_a"], signed=True),
+        change_b=format_millions(matched["change_b"], signed=True),
+        net=format_millions(matched["net"], signed=True),
+    )
+    print(f"\n---{name_a} vs {name_b}---")
+    print(
+        shown[
+            ["end", "key_a", "change_a", "key_b", "change_b", "net", "accn"]
+        ].to_string(index=False)
+    )
+    return matched
 
 
-report_tag_comparision("CostOfGoodsAndServicesSold", "CostOfGoodsSold")
+def report_moved_tag(matched: pd.DataFrame, every_value: list[str]) -> pd.DataFrame:
+    every_value = every_value["val"].isin(matched["change_a"].abs())
+
+
+def find_moved_line_item(
+    matched: pd.DataFrame, candidates: pd.DataFrame, tolerance: float = 2_000_000
+) -> pd.DataFrame:
+    pool = candidates.drop_duplicates(["end", "key", "val"])
+    pairs = matched[["end", "key_a", "change_a", "key_b", "change_b"]].merge(
+        pool[["end", "key", "val", "filed"]], on="end"
+    )
+    pairs["gap"] = pairs["val"] - pairs["change_a"].abs()
+    found = pairs[pairs["gap"].abs() <= tolerance]
+
+    if found.empty:
+        print("No line item matches the moved amount")
+        return found
+
+    shown = found.assign(
+        change_a=format_millions(found["change_a"], signed=True),
+        val=format_millions(found["val"]),
+        gap=format_millions(found["gap"], signed=True),
+    )
+    print(f"\n---find replaced key---")
+    print(
+        shown[["end", "key_a", "change_a", "key", "val", "gap", "filed"]].to_string(
+            index=False
+        )
+    )
+    return found
+
+
+END_DATES = ["2021-12-31", "2022-12-31", "2023-12-31"]
+REVENUE_KEYS = ["revenues", "contract", "collab", "royalty"]
+
+revenue_values = get_period_values(REVENUE_CANDIDATES, REVENUE_KEYS, END_DATES)
+other_values = get_period_values(TAG, ["other"], END_DATES)
+all_values = pd.concat([revenue_values, other_values], ignore_index=True)
+
+revenue_restatements = report_restatements(revenue_values, "revenue")
+other_restatements = report_restatements(other_values, "other")
+
+matched = find_reclassifications(
+    revenue_restatements, other_restatements, "revenue", "other"
+)
+find_moved_line_item(matched, all_values)
 
 
 # %%
-# 10. Build annual Series using fallback tags
-def build_annual_with_fallback(
-    primary_tag: str, fallback_tag: str, fallback_years: list[int]
-) -> pd.Series:
-    primary = get_annual_observations(primary_tag)["val"]
-    fallback = get_annual_observations(fallback_tag)["val"]
+# 12. Build annual series using a fallback tag
+def build_annual_with_fallback(*tags: str) -> pd.DataFrame:
+    frames = [
+        pd.DataFrame({"val": get_annual_observations(t)["val"], "source": t})
+        for t in tags
+    ]
+    # Earlier tags take priority; later tags only fill years the earlier ones lack.
+    result = frames[0]
+    for frame in frames[1:]:
+        result = result.combine_first(frame)
+    return result.sort_index()
 
-    result = primary.copy()
 
-    fallback_values = fallback[fallback.index.year.isin(fallback_years)]
+revenue = build_annual_with_fallback(
+    REVENUE_CANDIDATES["revenues"],
+    REVENUE_CANDIDATES["contract"],
+    REVENUE_CANDIDATES["goods_net"],
+    REVENUE_CANDIDATES["sales_net"],
+)
 
-    result = pd.concat([primary, fallback_values])
-    result = result.sort_index()
-    return result
+
+sold = build_annual_with_fallback(TAG["sold"], TAG["sold_alt"])
+print(sold[sold["source"].eq(TAG["sold_alt"])])
 
 
 # %%
-# 11. Calculate financial statement metrics
-def summarize_financial_metrics():
+# 13. Calculate financial statement metrics
+def summarize_financial_metrics() -> pd.DataFrame:
     pretax = get_annual_observations(TAG["pretax"])["val"]
     other = get_annual_observations(TAG["other"])["val"]
     operating_income = pretax - other
-    gross_profit = get_annual_observations(TAG["Revenues"]) - get_annual_observations(
-        TAG["sold"]
-    )
+    gross_profit = get_annual_observations(TAG["Revenues"]) - sold
+    return operating_income, gross_profit
 
 
-sold = build_annual_with_fallback(
-    "CostOfGoodsAndServicesSold", "CostOfGoodsSold", [2014, 2015]
-)
 # %%
-# 12. Run selected reports
+# 14. Run selected reports
 if __name__ == "__main__":
     summarize_financial_metrics()
+
+# %%

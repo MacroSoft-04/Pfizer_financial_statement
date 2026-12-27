@@ -26,11 +26,45 @@ FY range: 2012 ~ 2017
 Number of years: 6
 Missing years: []
 
-CostOfGoodsAndServicesSold CostOfGoodsSold Difference
-Year                                                      
-2012                     9,821M          9,821M         0M
-2013                     9,586M          9,586M         0M
-2016                    12,322M         12,329M        -7M
-2017                    11,228M         11,240M       -12M
+     CostOfGoodsAndServicesSold CostOfGoodsSold Difference  Diff %
+Year                                                              
+2012                     9,821M          9,821M         0M  +0.00%
+2013                     9,586M          9,586M         0M  +0.00%
+2016                    12,322M         12,329M        -7M  -0.06%
+2017                    11,228M         11,240M       -12M  -0.11%
 
 sold = build_annual_with_fallback('CostOfGoodsAndServicesSold', 'CostOfGoodsSold', [2014, 2015])
+
+COGS for 2014–2015 is filled from CostOfGoodsSold (as originally reported); later years reflect restated figures under CostOfGoodsAndServicesSold. Overlap years differ by ≤0.1%.
+
+the 2014 and 2015 values you're filling in come from before any restatement. So your series has a small break: 2016 onward is on the restated basis, and 2015 and earlier are as originally reported. At this size it won't change any conclusion
+
+2021 Revenues = contract revenue + collaboration revenue exactly. 2022–2023 leave a residual of 0.8–1.8%, likely royalty income not tagged separately.
+
+           end                         tag      val    fy       filed  \
+63  2013-12-31  CostOfGoodsAndServicesSold   9,586M  2013  2014-02-28   
+5   2013-12-31             CostOfGoodsSold   9,586M  2014  2015-02-27   
+6   2013-12-31             CostOfGoodsSold   9,586M  2015  2016-02-29   
+16  2014-12-31             CostOfGoodsSold   9,577M  2014  2015-02-27   
+17  2014-12-31             CostOfGoodsSold   9,577M  2015  2016-02-29   
+18  2014-12-31             CostOfGoodsSold   9,577M  2016  2017-02-23   
+29  2015-12-31             CostOfGoodsSold   9,648M  2015  2016-02-29   
+30  2015-12-31             CostOfGoodsSold   9,648M  2016  2017-02-23   
+31  2015-12-31             CostOfGoodsSold   9,648M  2017  2018-02-22   
+42  2016-12-31             CostOfGoodsSold  12,329M  2016  2017-02-23   
+43  2016-12-31             CostOfGoodsSold  12,329M  2017  2018-02-22   
+65  2016-12-31  CostOfGoodsAndServicesSold  12,322M  2018  2019-02-28   
+50  2017-12-31             CostOfGoodsSold  11,240M  2017  2018-02-22   
+70  2017-12-31  CostOfGoodsAndServicesSold  11,228M  2018  2019-02-28   
+71  2017-12-31  CostOfGoodsAndServicesSold  11,228M  2019  2020-02-27 
+
+old basis (2021 and earlier): royalties sit in other, so your formula leaves them out of operating income;
+new basis (2022+): royalties sit in revenue, so they're in operating income.
+
+---revenue vs other---
+       end    key_a change_a key_b change_b net                 accn
+2022-12-31 revenues    +845M other    -845M +0M 0000078003-25-000054
+2023-12-31 revenues  +1,057M other  -1,057M +0M 0000078003-25-000054
+       end    key_a change_a     key    val gap      filed
+2022-12-31 revenues    +845M royalty   845M +0M 2023-02-23
+2023-12-31 revenues  +1,057M royalty 1,058M +1M 2024-02-22
