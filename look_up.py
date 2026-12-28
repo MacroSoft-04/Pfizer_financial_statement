@@ -1,11 +1,18 @@
 # %%
 # 1. Imports and configuration
 import os
+import json
+from pathlib import Path
 
 import requests, pandas as pd
 from dotenv import load_dotenv
 import numpy as np
 from IPython.display import display
+
+RAW_DIR = Path("data/raw")
+PROCESSED_DIR = Path("data/processed")
+RAW_DIR.mkdir(parents=True, exist_ok=True)
+PROCESSED_DIR.mkdir(parents=True, exist_ok=True)
 
 # %%
 # 2. Search SEC Company code
@@ -136,10 +143,8 @@ def get_annual_observations(tag, unit="USD") -> pd.DataFrame:
     df["end"] = pd.to_datetime(df["end"])
     df["days"] = (df["end"] - df["start"]).dt.days
 
-    # companies don't necessarily follow the calendar year.
     df = df[(df["days"] >= 350) & (df["days"] <= 380)]
 
-    # Keep the latest filed observation for each reporting period
     df = df.sort_values("filed")
     df = df.drop_duplicates(subset=["start", "end"], keep="last")
 
@@ -159,26 +164,35 @@ def summarize_missing_years(s) -> list:
 
 # %%
 # 8. Report tag coverage
-def report_tag_coverage(tag: dict):
+def report_tag_coverage(tag: dict | str):
+
+    if isinstance(tag, str):
+        tag = {tag: tag}
+
     concepts = facts["facts"]["us-gaap"]
 
     for label, concept_tag in tag.items():
         print(f"\n---{label}---")
         print(concept_tag)
+
         if concept_tag not in concepts:
             print("Concept not found")
             continue
+
         s = get_annual_observations(concept_tag)
+
         if s.empty:
             print("No annual observations found")
             continue
 
         start_year = s["start"].dt.year
         end_year = s.index.year
+
         if (start_year == end_year).all():
             print("Start and end years are the same")
         else:
             print("Start and end years differ")
+
         print(f"FY range: {s.index.year.min()} ~ {s.index.year.max()}")
         print(f"Number of years: {len(s)}")
         print(f"Missing years: {summarize_missing_years(s)}")
@@ -190,6 +204,7 @@ REVENUE_CANDIDATES = {
     "collab": "RevenueFromCollaborativeArrangementExcludingRevenueFromContractWithCustomer",
     "sales_net": "SalesRevenueNet",
     "goods_net": "SalesRevenueGoodsNet",
+    "royalty": "RoyaltyIncomeNonoperating",
 }
 report_tag_coverage(REVENUE_CANDIDATES)
 
@@ -426,6 +441,21 @@ def build_annual_with_fallback(*tags: str) -> pd.DataFrame:
     return result.sort_index()
 
 
+def build_adjusted(
+    series: pd.Series, royalty: pd.Series, first_new_basis: pd.Timestamp, sign: int
+) -> pd.DataFrame:
+    # Before the recast, royalty sat in other income, not revenue. sign=+1 adds it to
+    # revenue, sign=-1 removes it from other, so both lines match the current basis.
+    out = series.to_frame("val")
+    old_basis = out.index < first_new_basis
+    out["royalty_shift"] = sign * royalty.reindex(out.index).where(old_basis)
+    out["val_adjusted"] = out["val"].where(
+        ~old_basis, out["val"] + out["royalty_shift"]
+    )
+    out["val_adjusted"] = out["val_adjusted"].fillna(out["val"])
+    return out
+
+
 revenue = build_annual_with_fallback(
     REVENUE_CANDIDATES["revenues"],
     REVENUE_CANDIDATES["contract"],
@@ -433,24 +463,57 @@ revenue = build_annual_with_fallback(
     REVENUE_CANDIDATES["sales_net"],
 )
 
+other = get_annual_observations(TAG["other"])["val"]
+royalty = get_annual_observations(REVENUE_CANDIDATES["royalty"])["val"]
+first_new_basis = pd.to_datetime(matched["end"]).min()
+
+revenue_adjusted = build_adjusted(revenue["val"], royalty, first_new_basis, sign=+1)
+other_adjusted = build_adjusted(other, royalty, first_new_basis, sign=-1)
+
+print(revenue_adjusted.apply(format_millions))
+print(other_adjusted.apply(format_millions))
 
 sold = build_annual_with_fallback(TAG["sold"], TAG["sold_alt"])
-print(sold[sold["source"].eq(TAG["sold_alt"])])
 
 
 # %%
 # 13. Calculate financial statement metrics
-def summarize_financial_metrics() -> pd.DataFrame:
+def summarize_financial_metrics(
+    revenue: pd.Series, other: pd.Series, cogs: pd.Series
+) -> pd.DataFrame:
     pretax = get_annual_observations(TAG["pretax"])["val"]
-    other = get_annual_observations(TAG["other"])["val"]
-    operating_income = pretax - other
-    gross_profit = get_annual_observations(TAG["Revenues"]) - sold
-    return operating_income, gross_profit
+    metrics = pd.DataFrame(
+        {
+            "revenue": revenue,
+            "cogs": cogs,
+            "gross_profit": revenue - cogs,
+            # Pfizer reports no operating-income subtotal; strip the "other" bucket out of pretax.
+            "operating_income": pretax - other,
+        }
+    )
+    metrics["gross_margin_pct"] = metrics["gross_profit"] / metrics["revenue"] * 100
+    metrics["operating_margin_pct"] = (
+        metrics["operating_income"] / metrics["revenue"] * 100
+    )
+    return metrics
 
 
 # %%
 # 14. Run selected reports
 if __name__ == "__main__":
-    summarize_financial_metrics()
+    metrics = summarize_financial_metrics(
+        revenue_adjusted["val_adjusted"], other_adjusted["val_adjusted"], sold["val"]
+    )
+    money_cols = ["revenue", "cogs", "gross_profit", "operating_income"]
+    pct_cols = ["gross_margin_pct", "operating_margin_pct"]
+    shown = metrics[money_cols].apply(format_millions)
+    shown[pct_cols] = metrics[pct_cols].map(lambda x: "" if pd.isna(x) else f"{x:.1f}%")
+    shown.index = shown.index.year
+    print(shown.to_string())
+
+    with open(RAW_DIR / "pfizer_companyfacts.json", "w") as f:
+        json.dump(facts, f)
+    metrics.to_csv(PROCESSED_DIR / "pfizer_metrics.csv", index_label="end")
+
 
 # %%
