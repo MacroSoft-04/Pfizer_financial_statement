@@ -502,7 +502,7 @@ iprd = build_annual_with_fallback(
 # %%
 # 13. Calculate financial statement metrics
 def summarize_financial_metrics(
-    revenue: pd.Series, other: pd.Series, cogs: pd.Series
+    revenue: pd.Series, other: pd.Series, cogs: pd.Series, rnd: pd.Series
 ) -> pd.DataFrame:
     pretax = get_annual_observations(TAG["pretax"])["val"]
     metrics = pd.DataFrame(
@@ -518,11 +518,14 @@ def summarize_financial_metrics(
     metrics["operating_margin_pct"] = (
         metrics["operating_income"] / metrics["revenue"] * 100
     )
+    metrics["rnd"] = rnd
+    metrics["rnd_pct"] = metrics["rnd"] / metrics["revenue"] * 100
     return metrics
 
 
+rnd = get_annual_observations(TAG["R&D"])["val"]
 metrics = summarize_financial_metrics(
-    revenue_adjusted["val_adjusted"], other_adjusted["val_adjusted"], sold["val"]
+    revenue_adjusted["val_adjusted"], other_adjusted["val_adjusted"], sold["val"], rnd
 )
 money_cols = ["revenue", "cogs", "gross_profit", "operating_income"]
 pct_cols = ["gross_margin_pct", "operating_margin_pct"]
@@ -552,6 +555,7 @@ reported = summarize_financial_metrics(
     revenue=revenue["val"],
     other=other,
     cogs=sold["val"],
+    rnd=rnd,
 )
 opex_lines = {
     key: get_annual_observations(OPEX_CANDIDATES[key])["val"]
@@ -606,5 +610,4 @@ if __name__ == "__main__":
 
     SHOW_METRICS = True
     if SHOW_METRICS:
-        money_cols = ["revenue", "cogs", "gross_profit", "operating_income"]
         print(shown.to_string())

@@ -1,0 +1,278 @@
+# plots.py
+from pathlib import Path
+
+import matplotlib.pyplot as plt
+from matplotlib.ticker import MaxNLocator
+import pandas as pd
+
+PROCESSED_PATH = Path("data/processed/pfizer_metrics.csv")
+FIGURE_DIR = Path("output")
+
+SERIES_1 = "#257de0"
+SERIES_2 = "#f47230"
+SERIES_3 = "#00b894"
+SERIES_4 = "#f2a600"
+SURFACE = "#ffffff"
+TEXT_PRIMARY = "#191919"
+TEXT_SECONDARY = "#666666"
+GRID = "#e5e5e5"
+
+# All chart text lives here so every chart can be rendered in either language.
+# "events" are years where the series changes scope or business mix (see README).
+LABELS = {
+    "ko": {
+        "revenue_title": "화이자 연간 매출액",
+        "revenue_ylabel": "매출액 (십억 달러)",
+        "margin_title": "화이자 매출총이익률·영업이익률",
+        "margin_ylabel": "매출 대비 비율 (%)",
+        "gross_margin": "매출총이익률",
+        "operating_margin": "영업이익률",
+        "rnd_title": "화이자 연구개발비와 매출 대비 비중",
+        "rnd_amount_ylabel": "연구개발비 (십억 달러)",
+        "rnd_pct_ylabel": "매출 대비 (%)",
+        "cost_title": "화이자 매출 대비 비용 구성",
+        "cost_ylabel": "매출 대비 비율 (%)",
+        "cost_parts": {
+            "cogs": "매출원가",
+            "rnd": "연구개발비",
+            "other_opex": "기타 영업비용",
+            "operating_income": "영업이익",
+        },
+        "events": {
+            2010: "와이어스 인수",
+            2018: "업존·컨슈머헬스 분리 반영",
+            2021: "코로나 제품 매출",
+        },
+    },
+    "en": {
+        "revenue_title": "Pfizer annual revenue",
+        "revenue_ylabel": "Revenue (USD billions)",
+        "margin_title": "Pfizer gross and operating margin",
+        "margin_ylabel": "Share of revenue (%)",
+        "gross_margin": "Gross margin",
+        "operating_margin": "Operating margin",
+        "rnd_title": "Pfizer R&D spending and R&D as a share of revenue",
+        "rnd_amount_ylabel": "R&D (USD billions)",
+        "rnd_pct_ylabel": "Share of revenue (%)",
+        "cost_title": "Pfizer cost structure as a share of revenue",
+        "cost_ylabel": "Share of revenue (%)",
+        "cost_parts": {
+            "cogs": "COGS",
+            "rnd": "R&D",
+            "other_opex": "Other operating expenses",
+            "operating_income": "Operating income",
+        },
+        "events": {
+            2010: "Wyeth acquisition",
+            2018: "Upjohn/Consumer Health recast",
+            2021: "COVID products",
+        },
+    },
+}
+
+# Malgun Gothic covers Korean on Windows; DejaVu Sans is the fallback elsewhere.
+plt.rcParams["font.family"] = ["Malgun Gothic", "DejaVu Sans"]
+plt.rcParams["axes.unicode_minus"] = False  # Malgun Gothic has no Unicode minus sign
+
+
+def style_axes(ax, years: pd.Index):
+    ax.spines[["top", "right"]].set_visible(False)
+    ax.spines[["left", "bottom"]].set_color(GRID)
+    ax.tick_params(colors=TEXT_SECONDARY)
+    ax.grid(axis="y", color=GRID, linewidth=0.8)
+    ax.set_axisbelow(True)
+    # Whole years only, and no ticks past the data (the margin chart widens the axis for labels).
+    ax.xaxis.set_major_locator(MaxNLocator(integer=True))
+    ax.set_xticks([t for t in ax.get_xticks() if years.min() <= t <= years.max()])
+
+
+def mark_events(ax, years: pd.Index, events: dict[int, str]):
+    visible = [
+        (y, label)
+        for y, label in sorted(events.items())
+        if years.min() <= y <= years.max()
+    ]
+    for i, (year, label) in enumerate(visible):
+        ax.axvline(year, color=TEXT_SECONDARY, linestyle="--", linewidth=0.8)
+        # Alternate label heights so events a few years apart don't overlap.
+        height = 1 if i % 2 == 0 else 0.93
+        ax.annotate(
+            label,
+            xy=(year, height),
+            xycoords=("data", "axes fraction"),
+            xytext=(4, -2),
+            textcoords="offset points",
+            va="top",
+            fontsize=8,
+            color=TEXT_SECONDARY,
+        )
+
+
+def plot_revenue(metrics: pd.DataFrame, lang: str) -> plt.Figure:
+    text = LABELS[lang]
+    years = metrics.index.year
+    fig, ax = plt.subplots(figsize=(9, 4.5))
+    ax.plot(
+        years,
+        metrics["revenue"] / 1e9,
+        color=SERIES_1,
+        linewidth=2,
+        marker="o",
+        markersize=5,
+    )
+    ax.set_title(
+        f"{text['revenue_title']} ({years.min()}–{years.max()})",
+        loc="left",
+        color=TEXT_PRIMARY,
+    )
+    ax.set_ylabel(text["revenue_ylabel"], color=TEXT_SECONDARY)
+    # Extra headroom so the event labels at the top don't sit on the data.
+    ax.set_ylim(bottom=0, top=metrics["revenue"].max() / 1e9 * 1.15)
+    style_axes(ax, years)
+    mark_events(ax, years, text["events"])
+    fig.tight_layout()
+    return fig
+
+
+def plot_margins(metrics: pd.DataFrame, lang: str) -> plt.Figure:
+    text = LABELS[lang]
+    years = metrics.index.year
+    fig, ax = plt.subplots(figsize=(9, 4.5))
+    series = {
+        text["gross_margin"]: ("gross_margin_pct", SERIES_1),
+        text["operating_margin"]: ("operating_margin_pct", SERIES_2),
+    }
+    for label, (column, color) in series.items():
+        s = metrics[column].dropna()
+        ax.plot(s.index.year, s, color=color, linewidth=2, marker="o", markersize=5)
+        # Label each line at its last point instead of using a legend.
+        ax.annotate(
+            label,
+            xy=(s.index.year[-1], s.iloc[-1]),
+            xytext=(6, 0),
+            textcoords="offset points",
+            va="center",
+            fontsize=9,
+            color=TEXT_PRIMARY,
+        )
+    # Leave room on the right for the end labels and at the top for the event labels.
+    span = years.max() - years.min()
+    ax.set_xlim(right=years.max() + span * 0.18)
+    ax.set_ylim(
+        bottom=0,
+        top=metrics[["gross_margin_pct", "operating_margin_pct"]].max().max() * 1.15,
+    )
+    ax.set_title(
+        f"{text['margin_title']} ({years.min()}–{years.max()})",
+        loc="left",
+        color=TEXT_PRIMARY,
+    )
+    ax.set_ylabel(text["margin_ylabel"], color=TEXT_SECONDARY)
+    style_axes(ax, years)
+    mark_events(ax, years, text["events"])
+    fig.tight_layout()
+    return fig
+
+
+def plot_rnd(metrics: pd.DataFrame, lang: str) -> plt.Figure:
+    text = LABELS[lang]
+    years = metrics.index.year
+    # Amount and share have different units, so they get separate panels instead of two y-axes.
+    fig, (ax_amount, ax_pct) = plt.subplots(
+        2, 1, figsize=(9, 6), sharex=True, gridspec_kw={"height_ratios": [3, 2]}
+    )
+    ax_amount.bar(years, metrics["rnd"] / 1e9, width=0.6, color=SERIES_1)
+    ax_amount.set_ylabel(text["rnd_amount_ylabel"], color=TEXT_SECONDARY)
+    ax_amount.set_ylim(bottom=0, top=metrics["rnd"].max() / 1e9 * 1.2)
+    ax_amount.set_title(
+        f"{text['rnd_title']} ({years.min()}–{years.max()})",
+        loc="left",
+        color=TEXT_PRIMARY,
+    )
+
+    ax_pct.plot(
+        years, metrics["rnd_pct"], color=SERIES_1, linewidth=2, marker="o", markersize=5
+    )
+    ax_pct.set_ylabel(text["rnd_pct_ylabel"], color=TEXT_SECONDARY)
+    ax_pct.set_ylim(bottom=0, top=metrics["rnd_pct"].max() * 1.2)
+
+    for ax in (ax_amount, ax_pct):
+        style_axes(ax, years)
+    mark_events(ax_amount, years, text["events"])
+    for year in text["events"]:
+        if years.min() <= year <= years.max():
+            ax_pct.axvline(year, color=TEXT_SECONDARY, linestyle="--", linewidth=0.8)
+    fig.tight_layout()
+    return fig
+
+
+def plot_cost_structure(metrics: pd.DataFrame, lang: str) -> plt.Figure:
+    text = LABELS[lang]
+    # Revenue = COGS + R&D + other operating expenses + operating income, exactly,
+    # because operating expenses are derived as gross profit - operating income.
+    parts = (
+        pd.DataFrame(
+            {
+                "cogs": metrics["cogs"],
+                "rnd": metrics["rnd"],
+                "other_opex": metrics["gross_profit"]
+                - metrics["operating_income"]
+                - metrics["rnd"],
+                "operating_income": metrics["operating_income"],
+            }
+        )
+        .div(metrics["revenue"], axis=0)
+        .mul(100)
+        .dropna()
+    )
+    years = parts.index.year
+
+    fig, ax = plt.subplots(figsize=(9, 5))
+    bottom = pd.Series(0.0, index=parts.index)
+    colors = [SERIES_1, SERIES_2, SERIES_3, SERIES_4]
+    for (column, label), color in zip(text["cost_parts"].items(), colors):
+        # White edges keep a visible gap between stacked segments.
+        ax.bar(
+            years,
+            parts[column],
+            bottom=bottom,
+            width=0.7,
+            color=color,
+            edgecolor=SURFACE,
+            linewidth=1,
+            label=label,
+        )
+        bottom += parts[column]
+
+    ax.set_title(
+        f"{text['cost_title']} ({years.min()}–{years.max()})",
+        loc="left",
+        color=TEXT_PRIMARY,
+    )
+    ax.set_ylabel(text["cost_ylabel"], color=TEXT_SECONDARY)
+    ax.set_ylim(0, bottom.max())
+    style_axes(ax, years)
+    # Reverse the legend so it reads top to bottom in the same order as the stack.
+    handles, labels = ax.get_legend_handles_labels()
+    ax.legend(
+        handles[::-1],
+        labels[::-1],
+        loc="upper left",
+        bbox_to_anchor=(1.01, 1),
+        frameon=False,
+        labelcolor=TEXT_PRIMARY,
+    )
+    fig.tight_layout()
+    return fig
+
+
+if __name__ == "__main__":
+    metrics = pd.read_csv(PROCESSED_PATH, index_col="end", parse_dates=["end"])
+    FIGURE_DIR.mkdir(exist_ok=True)
+    for lang in LABELS:
+        plot_revenue(metrics, lang).savefig(FIGURE_DIR / f"revenue_{lang}.png", dpi=150)
+        plot_margins(metrics, lang).savefig(FIGURE_DIR / f"margins_{lang}.png", dpi=150)
+        plot_rnd(metrics, lang).savefig(FIGURE_DIR / f"rnd_{lang}.png", dpi=150)
+        plot_cost_structure(metrics, lang).savefig(
+            FIGURE_DIR / f"cost_structure_{lang}.png", dpi=150
+        )

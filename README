@@ -105,3 +105,20 @@ end
 2020-12-31        6M
 2021-12-31        0M
 Name: val, dtype: str
+
+WARN 2010: revenue moved +32.3%
+WARN 2018: revenue moved -22.1%
+WARN 2021: revenue moved +93.6%
+WARN 2022: revenue moved +23.2%
+WARN 2023: revenue moved -41.1%
+WARN 2023: operating margin moved -33.2pp
+WARN 2024: operating margin moved +17.4pp
+WARN 2010: implied opex moved +36.5%
+WARN 2012: implied opex moved -19.9%
+WARN 2021: implied opex moved +24.5%
+
+2024: operating margin +17.4pp is the recovery after 2023's write-downs, the other side of an event you've already explained.
+2012: implied opex −19.9% most likely reflects Wyeth integration costs winding down, plus divestitures around then (Nutrition, and the animal health business). It's a README line, not an investigation.
+
+revenue에 비해 gross profit이랑 operating income higher
+that means cost of goods sold and operating expenses is low

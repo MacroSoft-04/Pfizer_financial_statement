@@ -100,7 +100,7 @@ if __name__ == "__main__":
     facts = get_saved_company_facts()
     metrics = pd.read_csv(PROCESSED_PATH, index_col="end", parse_dates=["end"])
 
-    RUN_VALUE_CHECKS = False
+    RUN_VALUE_CHECKS = True
     if RUN_VALUE_CHECKS:
         for w in check_metrics(metrics):
             print(f"WARN {w}")
@@ -112,7 +112,7 @@ if __name__ == "__main__":
     # Matches are candidates only; each one is confirmed against the 10-K before use.
     tolerance = 0.1 * gap
 
-    RUN_2019_CHECKS = True
+    RUN_2019_CHECKS = False
     if RUN_2019_CHECKS:
         for tag, val in find_tags_by_value(
             facts, "2019-12-31", target=gap, tolerance=tolerance
