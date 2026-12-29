@@ -52,8 +52,6 @@ facts_by_company = {name: fetch_company_facts(name) for name in COMPANIES}
 company_codes = {
     v["entityName"]: f"CIK{v['cik']:010d}" for v in facts_by_company.values()
 }
-
-print(company_codes)
 # %%
 # 3. Load SEC Company Facts data
 url = f"https://data.sec.gov/api/xbrl/companyfacts/{company_codes['PFIZER INC']}.json"
@@ -107,9 +105,6 @@ def report_dataset_metadata():
     print(f"us-gaap cnt: {len(list(facts["facts"]["us-gaap"].keys()))}")
 
 
-report_dataset_metadata()
-
-
 # %%
 # 5. Find relevant XBRL tags
 def find_matching_tags(keyword):
@@ -119,9 +114,6 @@ def find_matching_tags(keyword):
         print("None of the tags contain that keyword.")
     else:
         return matches
-
-
-find_matching_tags("inprocess")
 
 
 # %%
@@ -147,9 +139,6 @@ def report_tag_observations(tag: str, years):
             .sort_values(["end", "filed"])
             .to_string(index=False)
         )
-
-
-report_tag_observations(TAG["sold"], [2014, 2015])
 
 
 # %%
@@ -218,9 +207,6 @@ def report_tag_coverage(tag: dict | str):
         print(f"FY range: {s.index.year.min()} ~ {s.index.year.max()}")
         print(f"Number of years: {len(s)}")
         print(f"Missing years: {summarize_missing_years(s)}")
-
-
-report_tag_coverage(OPEX_CANDIDATES)
 
 
 # %%
@@ -294,9 +280,6 @@ def report_opex_tag_checks():
     )
 
 
-print(report_opex_tag_checks())
-
-
 # %%
 # 11. Trace every filed version of a period across tags
 def get_period_values(
@@ -323,7 +306,9 @@ def format_millions(s: pd.Series, signed: bool = False) -> pd.Series:
     return s.div(1_000_000).map(lambda x: "" if pd.isna(x) else fmt.format(x))
 
 
-def report_restatements(df: pd.DataFrame, label: str) -> pd.DataFrame:
+def report_restatements(
+    df: pd.DataFrame, label: str, show: bool = True
+) -> pd.DataFrame:
     df = df.sort_values(["key", "end", "filed"]).copy()
     grouped = df.groupby(["key", "end"])
     df["prev_val"] = grouped["val"].shift()
@@ -337,6 +322,8 @@ def report_restatements(df: pd.DataFrame, label: str) -> pd.DataFrame:
     df["new_key"] = df["filed"].eq(key_first) & key_first.gt(period_first)
 
     flagged = df[df["change"].fillna(0).ne(0) | df["new_key"]]
+    if not show:
+        return flagged
     if flagged.empty:
         print("No restatements found")
         return flagged
@@ -381,11 +368,13 @@ def find_reclassifications(
     name_a: str,
     name_b: str,
     tolerance: float = 2_000_000,
+    show: bool = True,
 ) -> pd.DataFrame:
     pairs = a.merge(b, on=["end", "accn"], suffixes=("_a", "_b"))
     pairs["net"] = pairs["change_a"] + pairs["change_b"]
     matched = pairs[pairs["net"].abs() <= tolerance]
-
+    if not show:
+        return matched
     if matched.empty:
         print("No offsetting restatements found")
         return matched
@@ -401,6 +390,7 @@ def find_reclassifications(
             ["end", "key_a", "change_a", "key_b", "change_b", "net", "accn"]
         ].to_string(index=False)
     )
+    matched = pairs[pairs["net"].abs() <= tolerance]
     return matched
 
 
@@ -439,18 +429,6 @@ def find_moved_line_item(
 END_DATES = ["2021-12-31", "2022-12-31", "2023-12-31"]
 REVENUE_KEYS = ["revenues", "contract", "collab", "royalty"]
 
-revenue_values = get_period_values(REVENUE_CANDIDATES, REVENUE_KEYS, END_DATES)
-other_values = get_period_values(TAG, ["other"], END_DATES)
-all_values = pd.concat([revenue_values, other_values], ignore_index=True)
-
-revenue_restatements = report_restatements(revenue_values, "revenue")
-other_restatements = report_restatements(other_values, "other")
-
-matched = find_reclassifications(
-    revenue_restatements, other_restatements, "revenue", "other"
-)
-find_moved_line_item(matched, all_values)
-
 
 # %%
 # 12. Build annual series using a fallback tag
@@ -488,8 +466,27 @@ revenue = build_annual_with_fallback(
     REVENUE_CANDIDATES["sales_net"],
 )
 
+revenue = build_annual_with_fallback(
+    REVENUE_CANDIDATES["revenues"],
+    REVENUE_CANDIDATES["contract"],
+    REVENUE_CANDIDATES["goods_net"],
+    REVENUE_CANDIDATES["sales_net"],
+)
+gain = get_annual_observations("DeconsolidationGainOrLossAmount")["val"]
+# Pfizer's 2019 consumer health JV gain (8.1B) is in pretax but not in the "other" tag.
+# The tag is ~0 in every other year, so adding the full series only affects 2019.
 other = get_annual_observations(TAG["other"])["val"]
+other = other.add(gain, fill_value=0)
 royalty = get_annual_observations(REVENUE_CANDIDATES["royalty"])["val"]
+
+revenue_values = get_period_values(REVENUE_CANDIDATES, REVENUE_KEYS, END_DATES)
+other_values = get_period_values(TAG, ["other"], END_DATES)
+revenue_restatements = report_restatements(revenue_values, "revenue", show=False)
+other_restatements = report_restatements(other_values, "other", show=False)
+
+matched = find_reclassifications(
+    revenue_restatements, other_restatements, "revenue", "other", show=False
+)
 first_new_basis = pd.to_datetime(matched["end"]).min()
 
 revenue_adjusted = build_adjusted(revenue["val"], royalty, first_new_basis, sign=+1)
@@ -532,7 +529,6 @@ pct_cols = ["gross_margin_pct", "operating_margin_pct"]
 shown = metrics[money_cols].apply(format_millions)
 shown[pct_cols] = metrics[pct_cols].map(lambda x: "" if pd.isna(x) else f"{x:.1f}%")
 shown.index = shown.index.year
-print(shown.to_string())
 
 
 # %%
@@ -554,7 +550,7 @@ def report_opex_reconciliation(implied_opex: pd.Series, lines: dict[str, pd.Seri
 
 reported = summarize_financial_metrics(
     revenue=revenue["val"],
-    other=get_annual_observations(TAG["other"])["val"],
+    other=other,
     cogs=sold["val"],
 )
 opex_lines = {
@@ -563,16 +559,52 @@ opex_lines = {
 }
 opex_lines["iprd"] = iprd["val"]
 
-report_opex_reconciliation(
-    reported["gross_profit"] - reported["operating_income"], opex_lines
-)
-
 # %%
 # 15. Run selected reports
 if __name__ == "__main__":
-    with open(RAW_DIR / "pfizer_companyfacts.json", "w") as f:
-        json.dump(facts, f)
-    metrics.to_csv(PROCESSED_DIR / "pfizer_metrics.csv", index_label="end")
+    SAVE = True
+    if SAVE:
+        with open(RAW_DIR / "pfizer_companyfacts.json", "w") as f:
+            json.dump(facts, f)
+        metrics.to_csv(PROCESSED_DIR / "pfizer_metrics.csv", index_label="end")
 
+    SHOW_METADATA = False
+    if SHOW_METADATA:
+        print(company_codes)
 
-# %%
+    if SHOW_METADATA:
+        report_dataset_metadata()
+
+    VALIDATE_REVENUE = False
+    if VALIDATE_REVENUE:
+        report_tag_observations(TAG["sold"], [2014, 2015])
+        report_revenue_tag_checks()
+
+    SHOW_RESTATEMENTS = False
+    if SHOW_RESTATEMENTS:
+        report_restatements(revenue_values, "revenue")
+        report_restatements(other_values, "other")
+        find_reclassifications(
+            revenue_restatements, other_restatements, "revenue", "other"
+        )
+        all_values = pd.concat([revenue_values, other_values], ignore_index=True)
+        find_moved_line_item(matched, all_values)
+
+    RUN_OPEX_RECONCILIATION = False
+    if RUN_OPEX_RECONCILIATION:
+        report_tag_coverage(OPEX_CANDIDATES)
+        report_opex_tag_checks()
+        report_opex_reconciliation(
+            reported["gross_profit"] - reported["operating_income"], opex_lines
+        )
+
+    VALIDATE_2019 = False
+    if VALIDATE_2019:
+        TAG["gain"] = "DeconsolidationGainOrLossAmount"
+        report_tag_coverage(TAG["gain"])
+        print(format_millions(get_annual_observations(TAG["gain"])["val"]))
+
+    SHOW_METRICS = True
+    if SHOW_METRICS:
+        money_cols = ["revenue", "cogs", "gross_profit", "operating_income"]
+        print(shown.to_string())

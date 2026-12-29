@@ -70,3 +70,38 @@ new basis (2022+): royalties sit in revenue, so they're in operating income.
 2023-12-31 revenues  +1,057M royalty 1,058M +1M 2024-02-22
 
 amortization_alt: drop it. Its values are round numbers (2,800M, 3,000M, 5,500M), so it's the note's "approximately $X billion" figure, not the exact line item. It also only covers 2008–2011, which doesn't help with the 2016–2018 gap.
+
+WARN 2010: revenue moved +32.3%
+WARN 2018: revenue moved -22.1%
+WARN 2021: revenue moved +93.6%
+WARN 2022: revenue moved +23.2%
+WARN 2023: revenue moved -41.1%
+WARN 2019: operating margin moved +22.3pp
+WARN 2023: operating margin moved -33.2pp
+WARN 2010: implied opex moved +36.5%
+WARN 2019: implied opex moved -31.1%
+WARN 2020: implied opex moved +38.2%
+WARN 2021: implied opex moved +24.5%
+
+Year(s)	Warnings	Explanation	Action
+2010	revenue +32%, implied opex +37%	Wyeth acquisition (closed late 2009): first full year of a much bigger company	README line
+2018	revenue −22%	Upjohn and Consumer Health recast out of revenue (scope change, not decline)	README line
+2021	revenue +94%, implied opex +25%	COVID products; higher R&D and SG&A, plus 3.5B acquired IPR&D	README line
+2022	revenue +23%	COVID product peak	README line
+2023	revenue −41%, op. margin −33pp	COVID demand collapse plus large write-downs	README line
+2019	op. margin +22pp, implied opex −31%	revenue flat, but operating income +9B → non-operating gain inside operating income	fix or flag
+2020	implied opex +38%	bounce back from 2019 (2020 itself is in line with 2018 and 2021)	resolves once 2019 is handled
+
+---DeconsolidationGainOrLossAmount---
+DeconsolidationGainOrLossAmount
+Start and end years are the same
+FY range: 2017 ~ 2021
+Number of years: 5
+Missing years: []
+end
+2017-12-31        0M
+2018-12-31        0M
+2019-12-31    8,107M
+2020-12-31        6M
+2021-12-31        0M
+Name: val, dtype: str
