@@ -71,6 +71,25 @@ TAG = {
     "sold_alt": "CostOfGoodsSold",
 }
 
+OPEX_CANDIDATES = {
+    "sga": "SellingGeneralAndAdministrativeExpense",
+    "rnd": "ResearchAndDevelopmentExpenseExcludingAcquiredInProcessCost",
+    "iprd": "ResearchAndDevelopmentInProcess",
+    "iprd_asset": "ResearchAndDevelopmentAssetAcquiredOtherThanThroughBusinessCombinationWrittenOff",
+    "amortization": "AmortizationOfIntangibleAssets",
+    "amortization_alt": "FiniteLivedIntangibleAssetsAmortizationExpense",
+    "restructuring": "RestructuringCharges",
+}
+
+REVENUE_CANDIDATES = {
+    "revenues": "Revenues",
+    "contract": "RevenueFromContractWithCustomerExcludingAssessedTax",
+    "collab": "RevenueFromCollaborativeArrangementExcludingRevenueFromContractWithCustomer",
+    "sales_net": "SalesRevenueNet",
+    "goods_net": "SalesRevenueGoodsNet",
+    "royalty": "RoyaltyIncomeNonoperating",
+}
+
 
 # %%
 # 4. Define XBRL tags
@@ -96,10 +115,13 @@ report_dataset_metadata()
 def find_matching_tags(keyword):
     us_gaap = facts["facts"]["us-gaap"]
     matches = [tag for tag in us_gaap if keyword.lower() in tag.lower()]
-    return matches
+    if not matches:
+        print("None of the tags contain that keyword.")
+    else:
+        return matches
 
 
-find_matching_tags("revenue")
+find_matching_tags("inprocess")
 
 
 # %%
@@ -198,15 +220,7 @@ def report_tag_coverage(tag: dict | str):
         print(f"Missing years: {summarize_missing_years(s)}")
 
 
-REVENUE_CANDIDATES = {
-    "revenues": "Revenues",
-    "contract": "RevenueFromContractWithCustomerExcludingAssessedTax",
-    "collab": "RevenueFromCollaborativeArrangementExcludingRevenueFromContractWithCustomer",
-    "sales_net": "SalesRevenueNet",
-    "goods_net": "SalesRevenueGoodsNet",
-    "royalty": "RoyaltyIncomeNonoperating",
-}
-report_tag_coverage(REVENUE_CANDIDATES)
+report_tag_coverage(OPEX_CANDIDATES)
 
 
 # %%
@@ -239,35 +253,48 @@ def report_series_comparison(
         print(out.to_string())
 
 
-REVENUE_CANDIDATES["royalty"] = "RoyaltyIncomeNonoperating"
-revenue_series = {
-    key: get_annual_observations(tag)["val"] for key, tag in REVENUE_CANDIDATES.items()
-}
-revenue_series["royalty"] = get_annual_observations(REVENUE_CANDIDATES["royalty"])[
-    "val"
-]
-# NaN wherever either tag lacks a year; drop so those rows don't reach the inner join.
-revenue_series["contract + collab"] = (
-    revenue_series["contract"] + revenue_series["collab"]
-).dropna()
-revenue_series["contract + collab + royalty"] = (
-    revenue_series["contract"] + revenue_series["collab"] + revenue_series["royalty"]
-).dropna()
+def report_revenue_tag_checks():
+    revenue_series = {
+        key: get_annual_observations(tag)["val"]
+        for key, tag in REVENUE_CANDIDATES.items()
+    }
+    # NaN wherever either tag lacks a year; drop so those rows don't reach the inner join.
+    revenue_series["contract + collab"] = (
+        revenue_series["contract"] + revenue_series["collab"]
+    ).dropna()
+    revenue_series["contract + collab + royalty"] = (
+        revenue_series["contract"]
+        + revenue_series["collab"]
+        + revenue_series["royalty"]
+    ).dropna()
 
-report_series_comparison(revenue_series, [("revenues", "contract + collab + royalty")])
+    report_series_comparison(
+        revenue_series,
+        [
+            ("revenues", "contract"),
+            ("goods_net", "sales_net"),
+            ("contract", "goods_net"),
+            ("revenues", "contract + collab"),
+            ("revenues", "contract + collab + royalty"),
+        ],
+    )
+    report_tag_coverage({"royalty": REVENUE_CANDIDATES["royalty"]})
 
-report_series_comparison(
-    revenue_series,
-    [
-        ("revenues", "contract"),
-        ("goods_net", "sales_net"),
-        ("contract", "goods_net"),
-        ("revenues", "contract + collab"),
-    ],
-)
 
-report_tag_coverage({"royalty": REVENUE_CANDIDATES["royalty"]})
-print(find_matching_tags("royalt"))
+def report_opex_tag_checks():
+    opex_series = {
+        k: get_annual_observations(t)["val"] for k, t in OPEX_CANDIDATES.items()
+    }
+    report_series_comparison(
+        opex_series,
+        [
+            ("iprd", "iprd_asset"),
+            ("amortization", "amortization_alt"),
+        ],
+    )
+
+
+print(report_opex_tag_checks())
 
 
 # %%
@@ -355,8 +382,6 @@ def find_reclassifications(
     name_b: str,
     tolerance: float = 2_000_000,
 ) -> pd.DataFrame:
-    # A reclassification moves an amount between lines within one filing, so both changes
-    # share a period and accession number and roughly cancel out (allowing for rounding).
     pairs = a.merge(b, on=["end", "accn"], suffixes=("_a", "_b"))
     pairs["net"] = pairs["change_a"] + pairs["change_b"]
     matched = pairs[pairs["net"].abs() <= tolerance]
@@ -470,10 +495,11 @@ first_new_basis = pd.to_datetime(matched["end"]).min()
 revenue_adjusted = build_adjusted(revenue["val"], royalty, first_new_basis, sign=+1)
 other_adjusted = build_adjusted(other, royalty, first_new_basis, sign=-1)
 
-print(revenue_adjusted.apply(format_millions))
-print(other_adjusted.apply(format_millions))
-
 sold = build_annual_with_fallback(TAG["sold"], TAG["sold_alt"])
+
+iprd = build_annual_with_fallback(
+    OPEX_CANDIDATES["iprd_asset"], OPEX_CANDIDATES["iprd"]
+)
 
 
 # %%
@@ -498,19 +524,52 @@ def summarize_financial_metrics(
     return metrics
 
 
+metrics = summarize_financial_metrics(
+    revenue_adjusted["val_adjusted"], other_adjusted["val_adjusted"], sold["val"]
+)
+money_cols = ["revenue", "cogs", "gross_profit", "operating_income"]
+pct_cols = ["gross_margin_pct", "operating_margin_pct"]
+shown = metrics[money_cols].apply(format_millions)
+shown[pct_cols] = metrics[pct_cols].map(lambda x: "" if pd.isna(x) else f"{x:.1f}%")
+shown.index = shown.index.year
+print(shown.to_string())
+
+
 # %%
-# 14. Run selected reports
-if __name__ == "__main__":
-    metrics = summarize_financial_metrics(
-        revenue_adjusted["val_adjusted"], other_adjusted["val_adjusted"], sold["val"]
+# 14. Build annual series using a summarize_financial_metrics
+def report_opex_reconciliation(implied_opex: pd.Series, lines: dict[str, pd.Series]):
+    table = pd.concat(lines, axis=1)
+    missing = table.isna()
+    table["sum_lines"] = table.sum(axis=1)  # missing lines count as 0 here
+    table["implied_opex"] = implied_opex
+    table["unexplained"] = table["implied_opex"] - table["sum_lines"]
+
+    shown = table.apply(format_millions)
+    shown["missing_lines"] = missing.apply(
+        lambda row: ", ".join(row.index[row]), axis=1
     )
-    money_cols = ["revenue", "cogs", "gross_profit", "operating_income"]
-    pct_cols = ["gross_margin_pct", "operating_margin_pct"]
-    shown = metrics[money_cols].apply(format_millions)
-    shown[pct_cols] = metrics[pct_cols].map(lambda x: "" if pd.isna(x) else f"{x:.1f}%")
     shown.index = shown.index.year
     print(shown.to_string())
 
+
+reported = summarize_financial_metrics(
+    revenue=revenue["val"],
+    other=get_annual_observations(TAG["other"])["val"],
+    cogs=sold["val"],
+)
+opex_lines = {
+    key: get_annual_observations(OPEX_CANDIDATES[key])["val"]
+    for key in ["sga", "rnd", "amortization", "restructuring"]
+}
+opex_lines["iprd"] = iprd["val"]
+
+report_opex_reconciliation(
+    reported["gross_profit"] - reported["operating_income"], opex_lines
+)
+
+# %%
+# 15. Run selected reports
+if __name__ == "__main__":
     with open(RAW_DIR / "pfizer_companyfacts.json", "w") as f:
         json.dump(facts, f)
     metrics.to_csv(PROCESSED_DIR / "pfizer_metrics.csv", index_label="end")

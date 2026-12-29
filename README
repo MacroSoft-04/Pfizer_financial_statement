@@ -68,3 +68,5 @@ new basis (2022+): royalties sit in revenue, so they're in operating income.
        end    key_a change_a     key    val gap      filed
 2022-12-31 revenues    +845M royalty   845M +0M 2023-02-23
 2023-12-31 revenues  +1,057M royalty 1,058M +1M 2024-02-22
+
+amortization_alt: drop it. Its values are round numbers (2,800M, 3,000M, 5,500M), so it's the note's "approximately $X billion" figure, not the exact line item. It also only covers 2008–2011, which doesn't help with the 2016–2018 gap.
