@@ -21,15 +21,32 @@ GRID = "#e5e5e5"
 # "events" are years where the series changes scope or business mix (see README).
 LABELS = {
     "ko": {
-        "revenue_title": "화이자 연간 매출액",
-        "revenue_ylabel": "매출액 (십억 달러)",
+        "revenue_title": "화이자 매출액·매출총이익·영업이익",
+        "revenue_ylabel": "금액 (십억 달러)",
+        "revenue": "매출액",
+        "gross_profit": "매출총이익",
+        "operating_income": "영업이익",
         "margin_title": "화이자 매출총이익률·영업이익률",
         "margin_ylabel": "매출 대비 비율 (%)",
         "gross_margin": "매출총이익률",
         "operating_margin": "영업이익률",
+        "index_title": "화이자 매출액·매출원가·연구개발비 지수",
+        "index_ylabel": "지수 ({base}=100)",
+        "index_series": {"revenue": "매출액", "cogs": "매출원가", "rnd": "연구개발비"},
         "rnd_title": "화이자 연구개발비와 매출 대비 비중",
         "rnd_amount_ylabel": "연구개발비 (십억 달러)",
         "rnd_pct_ylabel": "매출 대비 (%)",
+        "bridge_title": "화이자 영업이익 변동 요인",
+        "bridge_ylabel": "금액 (십억 달러)",
+        "bridge_note": "막대: 영업이익에 미친 영향 (비용이 줄면 +)   괄호: 각 항목 자체의 증감",
+        "bridge_steps": {
+            "start": "영업이익",
+            "revenue": "매출액",
+            "cogs": "매출원가",
+            "rnd": "연구개발비",
+            "other_opex": "기타 영업비용\n(잔여)",
+            "end": "영업이익",
+        },
         "cost_title": "화이자 매출 대비 비용 구성",
         "cost_ylabel": "매출 대비 비율 (%)",
         "cost_parts": {
@@ -45,15 +62,32 @@ LABELS = {
         },
     },
     "en": {
-        "revenue_title": "Pfizer annual revenue",
-        "revenue_ylabel": "Revenue (USD billions)",
+        "revenue_title": "Pfizer revenue, gross profit and operating income",
+        "revenue_ylabel": "USD billions",
+        "revenue": "Revenue",
+        "gross_profit": "Gross profit",
+        "operating_income": "Operating income",
         "margin_title": "Pfizer gross and operating margin",
         "margin_ylabel": "Share of revenue (%)",
         "gross_margin": "Gross margin",
         "operating_margin": "Operating margin",
+        "index_title": "Pfizer revenue, COGS and R&D indexed",
+        "index_ylabel": "Index ({base} = 100)",
+        "index_series": {"revenue": "Revenue", "cogs": "COGS", "rnd": "R&D"},
         "rnd_title": "Pfizer R&D spending and R&D as a share of revenue",
         "rnd_amount_ylabel": "R&D (USD billions)",
         "rnd_pct_ylabel": "Share of revenue (%)",
+        "bridge_title": "Pfizer operating income bridge",
+        "bridge_ylabel": "USD billions",
+        "bridge_note": "Bars: effect on operating income (a cost that falls shows as +)   Brackets: change in the line itself",
+        "bridge_steps": {
+            "start": "Operating income",
+            "revenue": "Revenue",
+            "cogs": "COGS",
+            "rnd": "R&D",
+            "other_opex": "Other opex\n(residual)",
+            "end": "Operating income",
+        },
         "cost_title": "Pfizer cost structure as a share of revenue",
         "cost_ylabel": "Share of revenue (%)",
         "cost_parts": {
@@ -112,22 +146,35 @@ def plot_revenue(metrics: pd.DataFrame, lang: str) -> plt.Figure:
     text = LABELS[lang]
     years = metrics.index.year
     fig, ax = plt.subplots(figsize=(9, 4.5))
-    ax.plot(
-        years,
-        metrics["revenue"] / 1e9,
-        color=SERIES_1,
-        linewidth=2,
-        marker="o",
-        markersize=5,
-    )
+    # Same unit (USD), so all three share one axis; the margin chart shows the same lines as ratios.
+    series = {
+        text["revenue"]: ("revenue", SERIES_1),
+        text["gross_profit"]: ("gross_profit", SERIES_2),
+        text["operating_income"]: ("operating_income", SERIES_3),
+    }
+    for label, (column, color) in series.items():
+        s = metrics[column].dropna() / 1e9
+        ax.plot(s.index.year, s, color=color, linewidth=2, marker="o", markersize=5)
+        # Label each line at its last point instead of using a legend.
+        ax.annotate(
+            label,
+            xy=(s.index.year[-1], s.iloc[-1]),
+            xytext=(6, 0),
+            textcoords="offset points",
+            va="center",
+            fontsize=9,
+            color=TEXT_PRIMARY,
+        )
+    # Leave room on the right for the end labels and at the top for the event labels.
+    span = years.max() - years.min()
+    ax.set_xlim(right=years.max() + span * 0.18)
+    ax.set_ylim(bottom=0, top=metrics["revenue"].max() / 1e9 * 1.15)
     ax.set_title(
         f"{text['revenue_title']} ({years.min()}–{years.max()})",
         loc="left",
         color=TEXT_PRIMARY,
     )
     ax.set_ylabel(text["revenue_ylabel"], color=TEXT_SECONDARY)
-    # Extra headroom so the event labels at the top don't sit on the data.
-    ax.set_ylim(bottom=0, top=metrics["revenue"].max() / 1e9 * 1.15)
     style_axes(ax, years)
     mark_events(ax, years, text["events"])
     fig.tight_layout()
@@ -174,6 +221,49 @@ def plot_margins(metrics: pd.DataFrame, lang: str) -> plt.Figure:
     return fig
 
 
+def plot_growth_index(metrics: pd.DataFrame, lang: str) -> plt.Figure:
+    text = LABELS[lang]
+    columns = list(text["index_series"])
+    data = metrics[columns].dropna()
+    years = data.index.year
+    base_year = years.min()
+    # Index every series to its first year so growth is comparable regardless of size;
+    # year-over-year % would be dominated by single jumps (e.g. COGS +263% in 2021).
+    index = data / data.iloc[0] * 100
+
+    fig, ax = plt.subplots(figsize=(9, 4.5))
+    for (column, label), color in zip(
+        text["index_series"].items(), [SERIES_1, SERIES_2, SERIES_3]
+    ):
+        ax.plot(
+            years,
+            index[column],
+            color=color,
+            linewidth=2,
+            marker="o",
+            markersize=5,
+            label=label,
+        )
+    ax.axhline(100, color=TEXT_SECONDARY, linewidth=0.8)
+    ax.set_ylim(bottom=0, top=index.max().max() * 1.15)
+    ax.set_title(
+        f"{text['index_title']} ({years.min()}–{years.max()})",
+        loc="left",
+        color=TEXT_PRIMARY,
+    )
+    ax.set_ylabel(text["index_ylabel"].format(base=base_year), color=TEXT_SECONDARY)
+    style_axes(ax, years)
+    mark_events(ax, years, text["events"])
+    ax.legend(
+        loc="upper left",
+        bbox_to_anchor=(1.01, 1),
+        frameon=False,
+        labelcolor=TEXT_PRIMARY,
+    )
+    fig.tight_layout()
+    return fig
+
+
 def plot_rnd(metrics: pd.DataFrame, lang: str) -> plt.Figure:
     text = LABELS[lang]
     years = metrics.index.year
@@ -203,6 +293,91 @@ def plot_rnd(metrics: pd.DataFrame, lang: str) -> plt.Figure:
         if years.min() <= year <= years.max():
             ax_pct.axvline(year, color=TEXT_SECONDARY, linestyle="--", linewidth=0.8)
     fig.tight_layout()
+    return fig
+
+
+def build_income_bridge(metrics: pd.DataFrame, start: int, end: int) -> pd.Series:
+    by_year = metrics.groupby(metrics.index.year).first()
+    a, b = by_year.loc[start], by_year.loc[end]
+    other_opex_a = a["gross_profit"] - a["operating_income"] - a["rnd"]
+    other_opex_b = b["gross_profit"] - b["operating_income"] - b["rnd"]
+    # Costs enter with a minus sign: a cost that falls adds to operating income.
+    bridge = pd.Series(
+        {
+            "revenue": b["revenue"] - a["revenue"],
+            "cogs": -(b["cogs"] - a["cogs"]),
+            "rnd": -(b["rnd"] - a["rnd"]),
+            "other_opex": -(other_opex_b - other_opex_a),
+        }
+    )
+    # Revenue, COGS and R&D are reported tags; other opex is the residual
+    # (gross profit - operating income - R&D), so the steps always sum to the change.
+    return bridge
+
+
+def plot_income_bridge(
+    metrics: pd.DataFrame, start: int, end: int, lang: str
+) -> plt.Figure:
+    text = LABELS[lang]
+    steps = text["bridge_steps"]
+    by_year = metrics.groupby(metrics.index.year).first()
+    bridge = build_income_bridge(metrics, start, end) / 1e9
+    start_val = by_year.loc[start, "operating_income"] / 1e9
+    end_val = by_year.loc[end, "operating_income"] / 1e9
+
+    # Bars show the effect on operating income; the brackets show how the line itself moved,
+    # so a falling cost reads as "(-8.9)" under a "+8.9" bar instead of looking like an error.
+    line_change = bridge.where(bridge.index == "revenue", -bridge)
+    step_labels = [f"{steps[k]}\n({line_change[k]:+.1f})" for k in bridge.index]
+    labels = [f"{steps['start']}\n{start}"] + step_labels + [f"{steps['end']}\n{end}"]
+    fig, ax = plt.subplots(figsize=(9, 4.5))
+    ax.bar(0, start_val, width=0.6, color=SERIES_1)
+    level = start_val
+    for i, value in enumerate(bridge, start=1):
+        # Each step floats from the running total and shows its effect on operating income:
+        # positive = it raised operating income (a cost that fell counts as positive).
+        ax.bar(
+            i,
+            value,
+            bottom=level,
+            width=0.6,
+            color=SERIES_3 if value >= 0 else SERIES_2,
+        )
+        ax.annotate(
+            f"{value:+.1f}",
+            xy=(i, level + max(value, 0)),
+            xytext=(0, 3),
+            textcoords="offset points",
+            ha="center",
+            fontsize=9,
+            color=TEXT_PRIMARY,
+        )
+        level += value
+    ax.bar(len(bridge) + 1, end_val, width=0.6, color=SERIES_1)
+    for x, value in [(0, start_val), (len(bridge) + 1, end_val)]:
+        ax.annotate(
+            f"{value:.1f}",
+            xy=(x, value),
+            xytext=(0, 3),
+            textcoords="offset points",
+            ha="center",
+            fontsize=9,
+            color=TEXT_PRIMARY,
+        )
+
+    ax.set_xticks(range(len(labels)), labels, fontsize=9)
+    ax.set_title(
+        f"{text['bridge_title']} ({start}→{end})", loc="left", color=TEXT_PRIMARY
+    )
+    ax.set_ylabel(text["bridge_ylabel"], color=TEXT_SECONDARY)
+    ax.spines[["top", "right"]].set_visible(False)
+    ax.spines[["left", "bottom"]].set_color(GRID)
+    ax.tick_params(colors=TEXT_SECONDARY)
+    ax.grid(axis="y", color=GRID, linewidth=0.8)
+    ax.set_axisbelow(True)
+    ax.axhline(0, color=GRID, linewidth=0.8)
+    fig.tight_layout(rect=(0, 0.05, 1, 1))
+    fig.text(0.01, 0.01, text["bridge_note"], fontsize=8, color=TEXT_SECONDARY)
     return fig
 
 
@@ -273,6 +448,16 @@ if __name__ == "__main__":
         plot_revenue(metrics, lang).savefig(FIGURE_DIR / f"revenue_{lang}.png", dpi=150)
         plot_margins(metrics, lang).savefig(FIGURE_DIR / f"margins_{lang}.png", dpi=150)
         plot_rnd(metrics, lang).savefig(FIGURE_DIR / f"rnd_{lang}.png", dpi=150)
+        plot_growth_index(metrics, lang).savefig(
+            FIGURE_DIR / f"growth_index_{lang}.png", dpi=150
+        )
         plot_cost_structure(metrics, lang).savefig(
             FIGURE_DIR / f"cost_structure_{lang}.png", dpi=150
+        )
+        # Bridge from the recent low point of operating income to the latest year.
+        oi_by_year = metrics["operating_income"].groupby(metrics.index.year).first()
+        recent = oi_by_year[oi_by_year.index >= oi_by_year.index.max() - 4]
+        low_year, last_year = int(recent.idxmin()), int(oi_by_year.index.max())
+        plot_income_bridge(metrics, low_year, last_year, lang).savefig(
+            FIGURE_DIR / f"income_bridge_{lang}.png", dpi=150
         )
